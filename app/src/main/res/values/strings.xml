@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LagKiller</string>
+    <string name="acc_desc">LagKiller Deep Auto-Hibernation Engine: Automatically force-stops background RAM-hogging apps so minimized apps never reload.</string>
+</resources>
