@@ -299,7 +299,7 @@ public class MainActivity extends Activity {
             }
         }, shieldSw));
         if (shieldSw[0] != null) {
-            shieldSw[0].setOnCheckedChangeListener((btn, isChecked) -> {
+            shieldSw[0].setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() { @Override public void onCheckedChanged(android.widget.CompoundButton btn, boolean isChecked) {
                 prefs.edit().putBoolean("shield_on", isChecked).apply();
                 Intent svc = new Intent(MainActivity.this, AntiReloadService.class);
                 if (isChecked) {
@@ -502,7 +502,7 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             rlp.bottomMargin = dp(8);
             if (sw[0] != null) {
-                sw[0].setOnCheckedChangeListener((b, chk) -> prefs.edit().putBoolean("lock_" + pkg, chk).apply());
+                sw[0].setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() { @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean chk) { prefs.edit().putBoolean("lock_" + pkg, chk).apply(); } });
             }
             list.addView(row, rlp);
         }
