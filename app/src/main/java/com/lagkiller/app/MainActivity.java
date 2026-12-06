@@ -310,7 +310,8 @@ public class MainActivity extends Activity {
                     stopService(svc);
                     Toast.makeText(MainActivity.this, "Anti-Reload Shield Off", Toast.LENGTH_SHORT).show();
                 }
-            });
+            }
+        });
         }
         group.addView(makeDivider());
 
