@@ -1,737 +1,766 @@
 package com.lagkiller.app;
 
-import android.animation.ValueAnimator;
-import android.app.Activity;
-import android.app.ActivityManager;
-import android.content.Context;
-import android.content.Intent;
-import android.content.SharedPreferences;
-import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageManager;
-import android.graphics.Canvas;
-import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.RectF;
-import android.graphics.Typeface;
+import android.app.*;
+import android.app.usage.*;
+import android.content.*;
+import android.content.pm.*;
+import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
-import android.os.Build;
-import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.PowerManager;
+import android.os.*;
+import android.os.Process;
 import android.provider.Settings;
-import android.view.Gravity;
-import android.view.View;
-import android.view.animation.DecelerateInterpolator;
-import android.widget.FrameLayout;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.Switch;
-import android.widget.TextView;
-import android.widget.Toast;
-import java.util.List;
-import java.util.Random;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.*;
+import android.widget.*;
+import java.util.*;
 
 public class MainActivity extends Activity {
-    private LinearLayout rootContainer;
     private SharedPreferences prefs;
-    private int currentScreen = 0; // 0=Home, 1=JunkClean, 2=Hibernation, 3=TurboApps, 4=Settings, 5=About, 6=Help, 7=Privacy
+    private boolean isDark;
+    private FrameLayout rootContainer;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private TextView ramSummaryTv;
-
-    private final Runnable ramTicker = new Runnable() {
-        @Override
-        public void run() {
-            if (currentScreen == 0 && ramSummaryTv != null) {
-                ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
-                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
-                if (am != null) {
-                    am.getMemoryInfo(mi);
-                    long total = mi.totalMem / 1048576L;
-                    long avail = mi.availMem / 1048576L;
-                    long used = total - avail;
-                    int pct = (int) ((used * 100) / Math.max(1, total));
-                    ramSummaryTv.setText("RAM Used: " + used + " MB / " + total + " MB (" + pct + "%) • Free: " + avail + " MB");
-                }
-            }
-            handler.postDelayed(this, 2000);
-        }
-    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        prefs = getSharedPreferences("lagkiller_ui", MODE_PRIVATE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            getWindow().setStatusBarColor(Color.parseColor("#F4F6FA"));
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-            }
-        }
-        rootContainer = new LinearLayout(this);
-        rootContainer.setOrientation(LinearLayout.VERTICAL);
-        rootContainer.setBackgroundColor(Color.parseColor("#F4F6FA"));
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        prefs = getSharedPreferences("LagKillerPrefs", MODE_PRIVATE);
+        isDark = prefs.getBoolean("dark_mode", false);
+        rootContainer = new FrameLayout(this);
         setContentView(rootContainer);
-        renderScreen(0);
+        showHomeScreen();
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        handler.post(ramTicker);
-    }
+    private String bgCol() { return isDark ? "#0B0F19" : "#F3F5F9"; }
+    private String cardCol() { return isDark ? "#151C2C" : "#FFFFFF"; }
+    private String borderCol() { return isDark ? "#232D42" : "#E5E7EB"; }
+    private String textPrimary() { return isDark ? "#F8FAFC" : "#111827"; }
+    private String textSecondary() { return isDark ? "#94A3B8" : "#6B7280"; }
 
-    @Override
-    protected void onPause() {
-        super.onPause();
-        handler.removeCallbacks(ramTicker);
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (currentScreen == 5 || currentScreen == 6 || currentScreen == 7) {
-            renderScreen(4);
-        } else if (currentScreen != 0) {
-            renderScreen(0);
-        } else {
-            super.onBackPressed();
+    private void applySystemBars() {
+        Window w = getWindow();
+        w.setStatusBarColor(Color.parseColor(bgCol()));
+        w.setNavigationBarColor(Color.parseColor(bgCol()));
+        if (Build.VERSION.SDK_INT >= 23) {
+            View d = w.getDecorView();
+            int f = d.getSystemUiVisibility();
+            d.setSystemUiVisibility(isDark ? (f & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) : (f | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR));
         }
     }
 
-    private void renderScreen(int screen) {
-        currentScreen = screen;
-        rootContainer.removeAllViews();
-        if (screen == 0) buildHomeScreen();
-        else if (screen == 1) buildJunkCleanScreen();
-        else if (screen == 2) buildHibernationScreen();
-        else if (screen == 3) buildTurboAppsScreen();
-        else if (screen == 4) buildSettingsScreen();
-        else if (screen == 5) buildAboutScreen();
-        else if (screen == 6) buildHelpScreen();
-        else if (screen == 7) buildPrivacyScreen();
-    }
+    private int dp(int v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()); }
 
-    private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
-    }
-
-    private GradientDrawable roundBox(String hex, int radiusDp, String strokeHex) {
+    private GradientDrawable roundBox(String hex, int r, String stroke) {
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(Color.parseColor(hex));
-        gd.setCornerRadius(dp(radiusDp));
-        if (strokeHex != null) gd.setStroke(dp(1), Color.parseColor(strokeHex));
+        gd.setCornerRadius(dp(r));
+        if (stroke != null) gd.setStroke(dp(1), Color.parseColor(stroke));
         return gd;
     }
 
-    private LinearLayout makeTopBar(String title, boolean showBack, final int backTarget, boolean showSettingsIcon) {
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(16), dp(14), dp(16), dp(10));
-
-        if (showBack) {
-            TextView back = new TextView(this);
-            back.setText("< Back"); back.setTextSize(16);
-            back.setTextSize(22);
-            back.setTypeface(null, Typeface.BOLD);
-            back.setTextColor(Color.parseColor("#111827"));
-            back.setPadding(0, 0, dp(14), 0);
-            back.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { renderScreen(backTarget); }
-            });
-            bar.addView(back);
-        }
-
-        TextView tv = new TextView(this);
-        tv.setText(title);
-        tv.setTextSize(21);
-        tv.setTypeface(null, Typeface.BOLD);
-        tv.setTextColor(Color.parseColor("#111827"));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        bar.addView(tv, lp);
-
-        if (showSettingsIcon) {
-            TextView gear = new TextView(this);
-            gear.setText("⚙ Settings");
-            gear.setTextSize(13);
-            gear.setTypeface(null, Typeface.BOLD);
-            gear.setTextColor(Color.parseColor("#2563EB"));
-            gear.setBackground(roundBox("#E8F0FE", 20, null));
-            gear.setPadding(dp(12), dp(7), dp(12), dp(7));
-            gear.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { renderScreen(4); }
-            });
-            bar.addView(gear);
-        }
-        return bar;
-    }
-
-    private LinearLayout makeSettingRow(String badgeText, String badgeBg, String title, String subtitle, boolean hasSwitch, boolean switchState, final View.OnClickListener rowClick, final Switch[] outSwitch) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(14), dp(14), dp(14));
-        if (rowClick != null) row.setOnClickListener(rowClick);
-
-        if (badgeText != null && badgeText.startsWith("PKG:")) {
-            ImageView appIcon = new ImageView(this);
-            try { appIcon.setImageDrawable(getPackageManager().getApplicationIcon(badgeText.substring(4))); } catch (Exception ignored) {}
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(42), dp(42));
-            blp.rightMargin = dp(14);
-            row.addView(appIcon, blp);
-        } else {
-            TextView badge = new TextView(this);
-            badge.setText(badgeText);
-            badge.setTextSize(16);
-            badge.setGravity(Gravity.CENTER);
-            badge.setBackground(roundBox(badgeBg, 12, null));
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(42), dp(42));
-            blp.rightMargin = dp(14);
-            row.addView(badge, blp);
-        }
-
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        TextView t1 = new TextView(this);
-        t1.setText(title);
-        t1.setTextSize(15);
-        t1.setTypeface(null, Typeface.BOLD);
-        t1.setTextColor(Color.parseColor("#111827"));
-        texts.addView(t1);
-
-        TextView t2 = new TextView(this);
-        t2.setText(subtitle);
-        t2.setTextSize(12);
-        t2.setTextColor(Color.parseColor("#6B7280"));
-        t2.setPadding(0, dp(2), 0, 0);
-        texts.addView(t2);
-
-        row.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        if (hasSwitch) {
-            Switch sw = new Switch(this);
-            sw.setChecked(switchState);
-            if (outSwitch != null && outSwitch.length > 0) outSwitch[0] = sw;
-            row.addView(sw);
-        } else {
-            TextView arrow = new TextView(this);
-            arrow.setText("›");
-            arrow.setTextSize(22);
-            arrow.setTextColor(Color.parseColor("#9CA3AF"));
-            arrow.setPadding(dp(8), 0, 0, 0);
-            row.addView(arrow);
-        }
-        return row;
-    }
-
-    private View makeDivider() {
-        View v = new View(this);
-        v.setBackgroundColor(Color.parseColor("#EEF0F4"));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
-        lp.leftMargin = dp(70);
-        v.setLayoutParams(lp);
-        return v;
-    }
-
-    private void buildHomeScreen() {
-        rootContainer.addView(makeTopBar("LagKiller", false, 0, true));
-        ScrollView sv = new ScrollView(this);
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(16), dp(6), dp(16), dp(24));
-
-        // Hero Status Card
-        LinearLayout hero = new LinearLayout(this);
-        hero.setOrientation(LinearLayout.VERTICAL);
-        hero.setBackground(roundBox("#1E293B", 20, null));
-        hero.setPadding(dp(18), dp(18), dp(18), dp(18));
-
-        TextView hTitle = new TextView(this);
-        hTitle.setText("System Optimization Engine");
-        hTitle.setTextSize(17);
-        hTitle.setTypeface(null, Typeface.BOLD);
-        hTitle.setTextColor(Color.WHITE);
-        hero.addView(hTitle);
-
-        ramSummaryTv = new TextView(this);
-        ramSummaryTv.setText("Checking memory status...");
-        ramSummaryTv.setTextSize(13);
-        ramSummaryTv.setTextColor(Color.parseColor("#CBD5E1"));
-        ramSummaryTv.setPadding(0, dp(6), 0, dp(14));
-        hero.addView(ramSummaryTv);
-
-        TextView quickCleanBtn = new TextView(this);
-        quickCleanBtn.setText("⚡  OPEN CIRCLE CLEANER & BOOST");
-        quickCleanBtn.setTextSize(13);
-        quickCleanBtn.setTypeface(null, Typeface.BOLD);
-        quickCleanBtn.setTextColor(Color.parseColor("#0F172A"));
-        quickCleanBtn.setGravity(Gravity.CENTER);
-        quickCleanBtn.setBackground(roundBox("#38BDF8", 12, null));
-        quickCleanBtn.setPadding(dp(14), dp(12), dp(14), dp(12));
-        quickCleanBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { renderScreen(1); }
-        });
-        hero.addView(quickCleanBtn);
-        body.addView(hero);
-
-        TextView secLabel = new TextView(this);
-        secLabel.setText("PERFORMANCE CONTROLS");
-        secLabel.setTextSize(12);
-        secLabel.setTypeface(null, Typeface.BOLD);
-        secLabel.setTextColor(Color.parseColor("#6B7280"));
-        secLabel.setPadding(dp(4), dp(20), 0, dp(8));
-        body.addView(secLabel);
-
-        // Settings-style Grouped Card
-        LinearLayout group = new LinearLayout(this);
-        group.setOrientation(LinearLayout.VERTICAL);
-        group.setBackground(roundBox("#FFFFFF", 18, "#E5E7EB"));
-
-        group.addView(makeSettingRow("🧹", "#E0F2FE", "Junk & Cache Circle Cleaner", "Animated deep memory & cache flush", false, false, new View.OnClickListener() {
-            @Override public void onClick(View v) { renderScreen(1); }
-        }, null));
-        group.addView(makeDivider());
-
-        group.addView(makeSettingRow("❄️", "#EDE9FE", "Deep App Hibernation", "Freeze background apps & manage locks", false, false, new View.OnClickListener() {
-            @Override public void onClick(View v) { renderScreen(2); }
-        }, null));
-        group.addView(makeDivider());
-
-        final Switch[] shieldSw = new Switch[1];
-        boolean shieldOn = prefs.getBoolean("shield_on", false);
-        group.addView(makeSettingRow("🛡️", "#DCFCE7", "Anti-Reload Minimize Shield", "Keep minimized apps alive in 2GB RAM", true, shieldOn, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                if (shieldSw[0] != null) shieldSw[0].toggle();
-            }
-        }, shieldSw));
-        if (shieldSw[0] != null) {
-            shieldSw[0].setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() { @Override public void onCheckedChanged(android.widget.CompoundButton btn, boolean isChecked) {
-                prefs.edit().putBoolean("shield_on", isChecked).apply();
-                Intent svc = new Intent(MainActivity.this, AntiReloadService.class);
-                if (isChecked) {
-                    try { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc);  } catch (Throwable t) {}
-                    
-                    Toast.makeText(MainActivity.this, "Anti-Reload Shield Active", Toast.LENGTH_SHORT).show();
-                } else {
-                    stopService(svc);
-                    Toast.makeText(MainActivity.this, "Anti-Reload Shield Off", Toast.LENGTH_SHORT).show();
+    private boolean isAccessibilityEnabled() {
+        String svc = getPackageName() + "/" + LagKillerAccessibilityService.class.getCanonicalName();
+        try {
+            if (Settings.Secure.getInt(getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED) == 1) {
+                String val = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+                if (val != null) {
+                    TextUtils.SimpleStringSplitter sp = new TextUtils.SimpleStringSplitter(':');
+                    sp.setString(val);
+                    while (sp.hasNext()) if (sp.next().equalsIgnoreCase(svc)) return true;
                 }
             }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private boolean hasUsageStatsPermission() {
+        AppOpsManager ops = (AppOpsManager) getSystemService(APP_OPS_SERVICE);
+        return ops != null && ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), getPackageName()) == AppOpsManager.MODE_ALLOWED;
+    }
+
+    private int getRealActiveAppCount() {
+        if (hasUsageStatsPermission()) {
+            UsageStatsManager usm = (UsageStatsManager) getSystemService(USAGE_STATS_SERVICE);
+            if (usm != null) {
+                long now = System.currentTimeMillis();
+                List<UsageStats> st = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 21600000L, now);
+                if (st != null) {
+                    int c = 0;
+                    for (UsageStats u : st) if (u.getLastTimeUsed() > now - 2700000L && !u.getPackageName().equals(getPackageName())) c++;
+                    return c;
+                }
+            }
+        }
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        return (am != null && am.getRunningAppProcesses() != null) ? am.getRunningAppProcesses().size() : 0;
+    }
+
+    private void showHomeScreen() {
+        applySystemBars();
+        rootContainer.removeAllViews();
+        rootContainer.setBackgroundColor(Color.parseColor(bgCol()));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(18), dp(20), dp(28));
+
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.app_logo);
+        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        lLp.rightMargin = dp(10);
+        topBar.addView(logo, lLp);
+
+        TextView title = new TextView(this);
+        title.setText("LagKiller");
+        title.setTextSize(22);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(Color.parseColor(textPrimary()));
+        topBar.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView badge = new TextView(this);
+        boolean deep = isAccessibilityEnabled();
+        badge.setText(deep ? "DEEP ENGINE ON" : "BASIC MODE");
+        badge.setTextSize(10);
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        badge.setTextColor(Color.parseColor(deep ? "#10B981" : "#F59E0B"));
+        badge.setBackground(roundBox(isDark ? "#1E293B" : "#FEF3C7", 10, null));
+        badge.setPadding(dp(8), dp(4), dp(8), dp(4));
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        bLp.rightMargin = dp(8);
+        topBar.addView(badge, bLp);
+
+        TextView setBtn = new TextView(this);
+        setBtn.setText("⚙");
+        setBtn.setTextSize(20);
+        setBtn.setGravity(Gravity.CENTER);
+        setBtn.setTextColor(Color.parseColor(textPrimary()));
+        setBtn.setBackground(roundBox(cardCol(), 12, borderCol()));
+        setBtn.setOnClickListener(v -> showSettingsScreen());
+        topBar.addView(setBtn, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        root.addView(topBar);
+
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+        if (am != null) am.getMemoryInfo(mi);
+        long tot = mi.totalMem / 1048576L, av = mi.availMem / 1048576L, used = Math.max(0, tot - av);
+        final int pct = tot > 0 ? (int) ((used * 100L) / tot) : 50;
+
+        LinearLayout mc = new LinearLayout(this);
+        mc.setOrientation(LinearLayout.VERTICAL);
+        mc.setGravity(Gravity.CENTER_HORIZONTAL);
+        mc.setBackground(roundBox(cardCol(), 24, borderCol()));
+        mc.setPadding(dp(20), dp(24), dp(20), dp(24));
+
+        FrameLayout rw = new FrameLayout(this);
+        final RingView ring = new RingView(this);
+        ring.setProgress(pct, false);
+        rw.addView(ring, new FrameLayout.LayoutParams(dp(186), dp(186), Gravity.CENTER));
+
+        LinearLayout ci = new LinearLayout(this);
+        ci.setOrientation(LinearLayout.VERTICAL);
+        ci.setGravity(Gravity.CENTER);
+        final TextView pctTv = new TextView(this);
+        pctTv.setText(pct + "%");
+        pctTv.setTextSize(34);
+        pctTv.setTypeface(Typeface.DEFAULT_BOLD);
+        pctTv.setTextColor(Color.parseColor(textPrimary()));
+        pctTv.setGravity(Gravity.CENTER);
+        ci.addView(pctTv);
+
+        TextView subR = new TextView(this);
+        subR.setText("RAM USED");
+        subR.setTextSize(11);
+        subR.setTypeface(Typeface.DEFAULT_BOLD);
+        subR.setTextColor(Color.parseColor("#3B82F6"));
+        subR.setGravity(Gravity.CENTER);
+        ci.addView(subR);
+        rw.addView(ci, new FrameLayout.LayoutParams(dp(150), dp(150), Gravity.CENTER));
+        mc.addView(rw);
+
+        final TextView memDet = new TextView(this);
+        memDet.setText(used + " MB Used  •  " + av + " MB Free  •  " + tot + " MB Total");
+        memDet.setTextSize(12);
+        memDet.setTextColor(Color.parseColor(textSecondary()));
+        memDet.setGravity(Gravity.CENTER);
+        mc.addView(memDet, cardMargin(12));
+
+        final Button bBtn = new Button(this);
+        bBtn.setText("⚡  CLEAN & BOOST RAM");
+        bBtn.setTextColor(Color.WHITE);
+        bBtn.setTextSize(15);
+        bBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        bBtn.setBackground(roundBox("#2563EB", 16, null));
+        LinearLayout.LayoutParams bbLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
+        bbLp.topMargin = dp(18);
+        mc.addView(bBtn, bbLp);
+
+        bBtn.setOnClickListener(v -> {
+            bBtn.setEnabled(false);
+            bBtn.setText("CLEANING BACKGROUND APPS...");
+            int k = performSystemClean();
+            handler.postDelayed(() -> {
+                ActivityManager.MemoryInfo aMi = new ActivityManager.MemoryInfo();
+                if (am != null) am.getMemoryInfo(aMi);
+                long aAv = aMi.availMem / 1048576L, aUs = Math.max(0, tot - aAv);
+                int aPct = tot > 0 ? (int) ((aUs * 100L) / tot) : pct;
+                ring.setProgress(aPct, true);
+                pctTv.setText(aPct + "%");
+                memDet.setText(aUs + " MB Used  •  " + aAv + " MB Free  •  " + tot + " MB Total");
+                bBtn.setText("✓  BOOSTED (" + k + " APPS • +" + Math.max(0, aAv - av) + " MB)");
+                bBtn.setBackground(roundBox("#10B981", 16, null));
+                handler.postDelayed(() -> {
+                    bBtn.setEnabled(true);
+                    bBtn.setText("⚡  CLEAN & BOOST RAM");
+                    bBtn.setBackground(roundBox("#2563EB", 16, null));
+                }, 2600);
+            }, 700);
         });
+        root.addView(mc, cardMargin(18));
+
+        if (!isAccessibilityEnabled() || !hasUsageStatsPermission()) {
+            LinearLayout pc = new LinearLayout(this);
+            pc.setOrientation(LinearLayout.VERTICAL);
+            pc.setBackground(roundBox(isDark ? "#1E1B2E" : "#EEF2FF", 18, "#6366F1"));
+            pc.setPadding(dp(16), dp(14), dp(16), dp(14));
+            TextView pt = new TextView(this);
+            pt.setText("Enable Real Deep-Stop Engine");
+            pt.setTextSize(14);
+            pt.setTypeface(Typeface.DEFAULT_BOLD);
+            pt.setTextColor(Color.parseColor("#6366F1"));
+            pc.addView(pt);
+            TextView pd = new TextView(this);
+            pd.setText("Grant Accessibility & Usage Access in Settings for real RAM reading & Force-Stop.");
+            pd.setTextSize(12);
+            pd.setTextColor(Color.parseColor(textSecondary()));
+            pc.addView(pd, cardMargin(4));
+            pc.setOnClickListener(v -> showSettingsScreen());
+            root.addView(pc, cardMargin(14));
         }
-        group.addView(makeDivider());
 
-        group.addView(makeSettingRow("🚀", "#FEF3C7", "One-Tap Turbo App Launcher", "Clean RAM & launch any app lag-free", false, false, new View.OnClickListener() {
-            @Override public void onClick(View v) { renderScreen(3); }
-        }, null));
+        root.addView(makeActionCard("🧹", "#3B82F6", "Junk & Cache Cleaner", "Scan real active processes & clear memory cache", v -> showCleanerScreen()), cardMargin(14));
+        root.addView(makeActionCard("❄️", "#8B5CF6", "Deep App Hibernation", "Lock essential apps & deep-stop background drainers", v -> showHibernationScreen()), cardMargin(12));
+        root.addView(makeActionCard("🚀", "#F59E0B", "Turbo App Launcher", "Flush RAM & launch games/apps at maximum speed", v -> showLauncherScreen()), cardMargin(12));
 
-        body.addView(group);
-        sv.addView(body);
-        rootContainer.addView(sv);
-        handler.post(ramTicker);
+        LinearLayout sc = new LinearLayout(this);
+        sc.setGravity(Gravity.CENTER_VERTICAL);
+        sc.setBackground(roundBox(cardCol(), 18, borderCol()));
+        sc.setPadding(dp(16), dp(16), dp(16), dp(16));
+        TextView si = new TextView(this);
+        si.setText("🛡️");
+        si.setTextSize(20);
+        si.setGravity(Gravity.CENTER);
+        si.setBackground(roundBox(isDark ? "#064E3B" : "#ECFDF5", 14, null));
+        LinearLayout.LayoutParams siLp = new LinearLayout.LayoutParams(dp(46), dp(46));
+        siLp.rightMargin = dp(14);
+        sc.addView(si, siLp);
+
+        LinearLayout st = new LinearLayout(this);
+        st.setOrientation(LinearLayout.VERTICAL);
+        TextView shT = new TextView(this);
+        shT.setText("Anti-Reload Minimize Shield");
+        shT.setTextSize(15);
+        shT.setTypeface(Typeface.DEFAULT_BOLD);
+        shT.setTextColor(Color.parseColor(textPrimary()));
+        st.addView(shT);
+        TextView shS = new TextView(this);
+        shS.setText("Prevent minimized apps from reloading in 2GB RAM");
+        shS.setTextSize(12);
+        shS.setTextColor(Color.parseColor(textSecondary()));
+        st.addView(shS);
+        sc.addView(st, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Switch sw = new Switch(this);
+        sw.setChecked(prefs.getBoolean("shield_on", false));
+        sw.setOnCheckedChangeListener((b, chk) -> {
+            prefs.edit().putBoolean("shield_on", chk).apply();
+            Intent svc = new Intent(this, AntiReloadService.class);
+            try {
+                if (chk) { if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc); else startService(svc); }
+                else stopService(svc);
+            } catch (Throwable ignored) {}
+        });
+        sc.addView(sw);
+        root.addView(sc, cardMargin(12));
+        scroll.addView(root);
+        rootContainer.addView(scroll);
     }
 
-    static class CircleCleanView extends View {
-        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF oval = new RectF();
-        private float sweepAngle = 290f;
-
-        public CircleCleanView(Context c) {
-            super(c);
-            bgPaint.setStyle(Paint.Style.STROKE);
-            bgPaint.setStrokeWidth(26f);
-            bgPaint.setColor(Color.parseColor("#E2E8F0"));
-            arcPaint.setStyle(Paint.Style.STROKE);
-            arcPaint.setStrokeWidth(26f);
-            arcPaint.setStrokeCap(Paint.Cap.ROUND);
-            arcPaint.setColor(Color.parseColor("#0EA5E9"));
-        }
-
-        public void setProgress(float pct, boolean cleanDone) {
-            sweepAngle = 360f * (pct / 100f);
-            arcPaint.setColor(Color.parseColor(cleanDone ? "#10B981" : "#0EA5E9"));
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            float pad = 24f;
-            oval.set(pad, pad, getWidth() - pad, getHeight() - pad);
-            canvas.drawArc(oval, 0, 360, false, bgPaint);
-            canvas.drawArc(oval, -90, sweepAngle, false, arcPaint);
-        }
+    private LinearLayout.LayoutParams cardMargin(int topDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(topDp);
+        return lp;
     }
 
-    private void buildJunkCleanScreen() {
-        rootContainer.addView(makeTopBar("Junk & Cache Cleaner", true, 0, false));
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setGravity(Gravity.CENTER_HORIZONTAL);
-        body.setPadding(dp(20), dp(24), dp(20), dp(24));
+    private LinearLayout makeActionCard(String icon, String accent, String tStr, String sStr, View.OnClickListener click) {
+        LinearLayout card = new LinearLayout(this);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(roundBox(cardCol(), 18, borderCol()));
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        card.setOnClickListener(click);
 
-        FrameLayout ringWrap = new FrameLayout(this);
-        final CircleCleanView ring = new CircleCleanView(this);
-        ringWrap.addView(ring, new FrameLayout.LayoutParams(dp(210), dp(210)));
+        TextView ic = new TextView(this);
+        ic.setText(icon);
+        ic.setTextSize(20);
+        ic.setGravity(Gravity.CENTER);
+        ic.setBackground(roundBox(isDark ? "#1E293B" : "#EFF6FF", 14, null));
+        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(dp(46), dp(46));
+        icLp.rightMargin = dp(14);
+        card.addView(ic, icLp);
 
-        LinearLayout centerBox = new LinearLayout(this);
-        centerBox.setOrientation(LinearLayout.VERTICAL);
-        centerBox.setGravity(Gravity.CENTER);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(tStr);
+        t.setTextSize(15);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(Color.parseColor(textPrimary()));
+        col.addView(t);
+
+        TextView s = new TextView(this);
+        s.setText(sStr);
+        s.setTextSize(12);
+        s.setTextColor(Color.parseColor(textSecondary()));
+        col.addView(s);
+        card.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView arr = new TextView(this);
+        arr.setText("›");
+        arr.setTextSize(22);
+        arr.setTextColor(Color.parseColor(accent));
+        card.addView(arr);
+        return card;
+    }
+
+    private LinearLayout buildSubHeader(String titleStr, Runnable onBack) {
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(0, 0, 0, dp(16));
+        TextView back = new TextView(this);
+        back.setText("< Back");
+        back.setTextSize(16);
+        back.setTypeface(Typeface.DEFAULT_BOLD);
+        back.setTextColor(Color.parseColor("#3B82F6"));
+        back.setPadding(0, dp(4), dp(14), dp(4));
+        back.setOnClickListener(v -> onBack.run());
+        header.addView(back);
+
+        TextView title = new TextView(this);
+        title.setText(titleStr);
+        title.setTextSize(20);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(Color.parseColor(textPrimary()));
+        header.addView(title);
+        return header;
+    }
+
+    private void showCleanerScreen() {
+        applySystemBars();
+        rootContainer.removeAllViews();
+        rootContainer.setBackgroundColor(Color.parseColor(bgCol()));
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(18), dp(20), dp(24));
+        root.addView(buildSubHeader("Junk & Cache Cleaner", this::showHomeScreen));
+
+        long lastClean = prefs.getLong("last_clean_time", 0);
+        int active = getRealActiveAppCount();
+        final boolean clean = (System.currentTimeMillis() - lastClean < 120000L) || active == 0;
+        final int junkMb = clean ? 0 : (active * 16);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setBackground(roundBox(cardCol(), 24, borderCol()));
+        card.setPadding(dp(20), dp(28), dp(20), dp(28));
+
+        FrameLayout rw = new FrameLayout(this);
+        final RingView ring = new RingView(this);
+        ring.setProgress(clean ? 100f : Math.min(92f, active * 8f), false);
+        rw.addView(ring, new FrameLayout.LayoutParams(dp(180), dp(180), Gravity.CENTER));
+
         final TextView mbTv = new TextView(this);
-        long lastClean = prefs.getLong("last_clean_time", 0); int runningCount = 0; ActivityManager amTmp = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE); if (amTmp != null && amTmp.getRunningAppProcesses() != null) runningCount = amTmp.getRunningAppProcesses().size(); final int initialMb = (System.currentTimeMillis() - lastClean < 120000L) ? 0 : Math.max(48, runningCount * 18);
-        mbTv.setText(initialMb == 0 ? "CLEANED" : (initialMb + " MB"));
-        mbTv.setTextSize(30);
-        mbTv.setTypeface(null, Typeface.BOLD);
-        mbTv.setTextColor(Color.parseColor("#0F172A"));
+        mbTv.setText(clean ? "CLEANED" : (junkMb + " MB"));
+        mbTv.setTextSize(28);
+        mbTv.setTypeface(Typeface.DEFAULT_BOLD);
+        mbTv.setTextColor(Color.parseColor(clean ? "#10B981" : textPrimary()));
         mbTv.setGravity(Gravity.CENTER);
-        centerBox.addView(mbTv);
+        rw.addView(mbTv, new FrameLayout.LayoutParams(dp(150), dp(150), Gravity.CENTER));
+        card.addView(rw);
 
         final TextView subTv = new TextView(this);
-        subTv.setText(initialMb == 0 ? "System Memory Already Clean" : "Background Cache & Junk Found"); if (initialMb == 0) { ring.setProgress(100f, true); mbTv.setTextColor(Color.parseColor("#10B981")); }
-        subTv.setTextSize(12);
-        subTv.setTextColor(Color.parseColor("#64748B"));
-        subTv.setGravity(Gravity.CENTER);
-        centerBox.addView(subTv);
+        subTv.setText(clean ? "System Memory & Cache Already Clean" : (active + " Active Background Processes Found"));
+        subTv.setTextSize(13);
+        subTv.setTextColor(Color.parseColor(textSecondary()));
+        card.addView(subTv, cardMargin(14));
 
-        ringWrap.addView(centerBox, new FrameLayout.LayoutParams(dp(210), dp(210)));
-        body.addView(ringWrap);
+        final Button cBtn = new Button(this);
+        cBtn.setText(clean ? "✓  SYSTEM OPTIMIZED" : "CLEAN NOW");
+        cBtn.setEnabled(!clean);
+        cBtn.setTextColor(Color.WHITE);
+        cBtn.setTextSize(15);
+        cBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        cBtn.setBackground(roundBox(clean ? "#10B981" : "#2563EB", 16, null));
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
+        bLp.topMargin = dp(22);
+        card.addView(cBtn, bLp);
 
-        final TextView cleanBtn = new TextView(this);
-        cleanBtn.setText(initialMb == 0 ? "✓ SYSTEM OPTIMIZED" : "CLEAN NOW"); if (initialMb == 0) { cleanBtn.setEnabled(false); cleanBtn.setBackground(roundBox("#10B981", 14, null)); }
-        cleanBtn.setTextSize(15);
-        cleanBtn.setTypeface(null, Typeface.BOLD);
-        cleanBtn.setTextColor(Color.WHITE);
-        cleanBtn.setGravity(Gravity.CENTER);
-        cleanBtn.setBackground(roundBox("#0EA5E9", 14, null));
-        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        btnLp.topMargin = dp(32);
-        cleanBtn.setPadding(dp(16), dp(15), dp(16), dp(15));
-        cleanBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                cleanBtn.setEnabled(false);
-                cleanBtn.setText("CLEANING CACHE...");
-                subTv.setText("Flushing background memory...");
-                ValueAnimator anim = ValueAnimator.ofInt(initialMb, 0);
-                anim.setDuration(2200);
-                anim.setInterpolator(new DecelerateInterpolator());
-                anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-                    @Override
-                    public void onAnimationUpdate(ValueAnimator a) {
-                        int val = (Integer) a.getAnimatedValue();
-                        float pct = (val * 100f) / Math.max(1, initialMb);
-                        mbTv.setText(val + " MB");
-                        ring.setProgress(pct, val == 0);
-                        if (val == 0) {
-                            ring.setProgress(100f, true);
-                            mbTv.setText("CLEANED");
-                            mbTv.setTextColor(Color.parseColor("#10B981"));
-                            subTv.setText(initialMb + " MB Junk & RAM Freed");
-                            cleanBtn.setText("✓ SYSTEM OPTIMIZED");
-                            cleanBtn.setBackground(roundBox("#10B981", 14, null));
-                            prefs.edit().putLong("last_clean_time", System.currentTimeMillis()).apply(); performSystemClean();
-                        }
-                    }
-                });
-                anim.start();
-            }
+        cBtn.setOnClickListener(v -> {
+            cBtn.setEnabled(false);
+            cBtn.setText("FLUSHING CACHE & PROCESSES...");
+            prefs.edit().putLong("last_clean_time", System.currentTimeMillis()).apply();
+            int k = performSystemClean();
+            handler.postDelayed(() -> {
+                ring.setProgress(100f, true);
+                mbTv.setText("CLEANED");
+                mbTv.setTextColor(Color.parseColor("#10B981"));
+                subTv.setText("Cleared " + k + " Background Processes");
+                cBtn.setText("✓  SYSTEM OPTIMIZED");
+                cBtn.setBackground(roundBox("#10B981", 16, null));
+            }, 750);
         });
-        body.addView(cleanBtn, btnLp);
-        rootContainer.addView(body);
+        root.addView(card);
+        rootContainer.addView(root);
+    }
+
+    private void showHibernationScreen() {
+        applySystemBars();
+        rootContainer.removeAllViews();
+        rootContainer.setBackgroundColor(Color.parseColor(bgCol()));
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(18), dp(20), dp(16));
+        root.addView(buildSubHeader("Deep App Hibernation", this::showHomeScreen));
+
+        Button hibAll = new Button(this);
+        hibAll.setText("❄️  HIBERNATE ALL UNLOCKED APPS");
+        hibAll.setTextColor(Color.WHITE);
+        hibAll.setTextSize(14);
+        hibAll.setTypeface(Typeface.DEFAULT_BOLD);
+        hibAll.setBackground(roundBox("#7C3AED", 16, null));
+        root.addView(hibAll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(50)));
+
+        TextView hint = new TextView(this);
+        hint.setText("Toggle ON to lock apps. Tap 'Stop' on any unlocked app to force-stop via Accessibility.");
+        hint.setTextSize(12);
+        hint.setTextColor(Color.parseColor(textSecondary()));
+        LinearLayout.LayoutParams hLp = cardMargin(10);
+        hLp.bottomMargin = dp(10);
+        root.addView(hint, hLp);
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        for (ApplicationInfo app : getInstalledUserApps()) {
+            final String pkg = app.packageName;
+            final String label = getPackageManager().getApplicationLabel(app).toString();
+            boolean locked = prefs.getBoolean("lock_" + pkg, false);
+
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(roundBox(cardCol(), 16, borderCol()));
+            row.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+            ImageView icon = new ImageView(this);
+            try { icon.setImageDrawable(getPackageManager().getApplicationIcon(pkg)); } catch (Exception ignored) {}
+            LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+            iLp.rightMargin = dp(12);
+            row.addView(icon, iLp);
+
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView nTv = new TextView(this);
+            nTv.setText(label);
+            nTv.setTextSize(14);
+            nTv.setTypeface(Typeface.DEFAULT_BOLD);
+            nTv.setTextColor(Color.parseColor(textPrimary()));
+            col.addView(nTv);
+
+            final TextView stTv = new TextView(this);
+            stTv.setText(locked ? "Locked (Protected)" : "Will hibernate on clean");
+            stTv.setTextSize(11);
+            stTv.setTextColor(Color.parseColor(locked ? "#10B981" : textSecondary()));
+            col.addView(stTv);
+            row.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView stopBtn = new TextView(this);
+            stopBtn.setText("Stop");
+            stopBtn.setTextSize(11);
+            stopBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            stopBtn.setTextColor(Color.parseColor("#EF4444"));
+            stopBtn.setBackground(roundBox(isDark ? "#2D161C" : "#FEE2E2", 10, null));
+            stopBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+            LinearLayout.LayoutParams snLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            snLp.rightMargin = dp(8);
+            stopBtn.setOnClickListener(v -> deepForceStopApp(pkg));
+            row.addView(stopBtn, snLp);
+
+            Switch sw = new Switch(this);
+            sw.setChecked(locked);
+            sw.setOnCheckedChangeListener((b, chk) -> {
+                prefs.edit().putBoolean("lock_" + pkg, chk).apply();
+                stTv.setText(chk ? "Locked (Protected)" : "Will hibernate on clean");
+                stTv.setTextColor(Color.parseColor(chk ? "#10B981" : textSecondary()));
+            });
+            row.addView(sw);
+
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rLp.bottomMargin = dp(8);
+            list.addView(row, rLp);
+        }
+
+        hibAll.setOnClickListener(v -> Toast.makeText(this, "Hibernated " + performSystemClean() + " unlocked apps!", Toast.LENGTH_SHORT).show());
+        scroll.addView(list);
+        root.addView(scroll);
+        rootContainer.addView(root);
+    }
+
+    private void deepForceStopApp(String pkg) {
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        if (am != null) am.killBackgroundProcesses(pkg);
+        if (isAccessibilityEnabled()) {
+            LagKillerAccessibilityService.isAutoForceStopping = true;
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg));
+            startActivity(i);
+            handler.postDelayed(() -> LagKillerAccessibilityService.isAutoForceStopping = false, 3500);
+        } else {
+            Toast.makeText(this, "Enable Accessibility in Settings for 100% Force-Stop.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void showLauncherScreen() {
+        applySystemBars();
+        rootContainer.removeAllViews();
+        rootContainer.setBackgroundColor(Color.parseColor(bgCol()));
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(18), dp(20), dp(16));
+        root.addView(buildSubHeader("Turbo App Launcher", this::showHomeScreen));
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        for (ApplicationInfo app : getInstalledUserApps()) {
+            final String pkg = app.packageName;
+            final String label = getPackageManager().getApplicationLabel(app).toString();
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(roundBox(cardCol(), 16, borderCol()));
+            row.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+            ImageView icon = new ImageView(this);
+            try { icon.setImageDrawable(getPackageManager().getApplicationIcon(pkg)); } catch (Exception ignored) {}
+            LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+            iLp.rightMargin = dp(14);
+            row.addView(icon, iLp);
+
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView nTv = new TextView(this);
+            nTv.setText(label);
+            nTv.setTextSize(15);
+            nTv.setTypeface(Typeface.DEFAULT_BOLD);
+            nTv.setTextColor(Color.parseColor(textPrimary()));
+            col.addView(nTv);
+
+            TextView sTv = new TextView(this);
+            sTv.setText("Tap to flush RAM & launch at max speed");
+            sTv.setTextSize(12);
+            sTv.setTextColor(Color.parseColor(textSecondary()));
+            col.addView(sTv);
+            row.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView go = new TextView(this);
+            go.setText("⚡");
+            go.setTextSize(18);
+            row.addView(go);
+
+            row.setOnClickListener(v -> {
+                performSystemClean();
+                Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+                if (launch != null) {
+                    Toast.makeText(this, "RAM Boosted! Launching " + label + "...", Toast.LENGTH_SHORT).show();
+                    startActivity(launch);
+                }
+            });
+
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rLp.bottomMargin = dp(10);
+            list.addView(row, rLp);
+        }
+        scroll.addView(list);
+        root.addView(scroll);
+        rootContainer.addView(root);
+    }
+
+    private void showSettingsScreen() {
+        applySystemBars();
+        rootContainer.removeAllViews();
+        rootContainer.setBackgroundColor(Color.parseColor(bgCol()));
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(18), dp(20), dp(24));
+        root.addView(buildSubHeader("Settings", this::showHomeScreen));
+
+        LinearLayout tc = new LinearLayout(this);
+        tc.setGravity(Gravity.CENTER_VERTICAL);
+        tc.setBackground(roundBox(cardCol(), 18, borderCol()));
+        tc.setPadding(dp(16), dp(16), dp(16), dp(16));
+        TextView ti = new TextView(this);
+        ti.setText(isDark ? "🌙" : "☀️");
+        ti.setTextSize(20);
+        ti.setGravity(Gravity.CENTER);
+        ti.setBackground(roundBox(isDark ? "#1E293B" : "#FEF3C7", 12, null));
+        LinearLayout.LayoutParams tiLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        tiLp.rightMargin = dp(14);
+        tc.addView(ti, tiLp);
+
+        LinearLayout tCol = new LinearLayout(this);
+        tCol.setOrientation(LinearLayout.VERTICAL);
+        TextView tt = new TextView(this);
+        tt.setText("Night / Dark Mode");
+        tt.setTextSize(15);
+        tt.setTypeface(Typeface.DEFAULT_BOLD);
+        tt.setTextColor(Color.parseColor(textPrimary()));
+        tCol.addView(tt);
+        TextView ts = new TextView(this);
+        ts.setText(isDark ? "Night Theme (Dark) Active" : "Day Theme (Light) Active");
+        ts.setTextSize(12);
+        ts.setTextColor(Color.parseColor(textSecondary()));
+        tCol.addView(ts);
+        tc.addView(tCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Switch tSw = new Switch(this);
+        tSw.setChecked(isDark);
+        tSw.setOnCheckedChangeListener((b, chk) -> {
+            isDark = chk;
+            prefs.edit().putBoolean("dark_mode", chk).apply();
+            showSettingsScreen();
+        });
+        tc.addView(tSw);
+        root.addView(tc);
+
+        LinearLayout ps = new LinearLayout(this);
+        ps.setOrientation(LinearLayout.VERTICAL);
+        ps.setBackground(roundBox(cardCol(), 18, borderCol()));
+        ps.setPadding(dp(16), dp(16), dp(16), dp(16));
+        boolean acc = isAccessibilityEnabled();
+        ps.addView(makePermRow("♿", "Deep Force-Stop Engine (Accessibility)", acc ? "ACTIVE • 100% Real Force-Stop Enabled" : "REQUIRED • Tap to enable Auto Force-Stop", acc ? "#10B981" : "#EF4444", v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
+
+        View div = new View(this);
+        div.setBackgroundColor(Color.parseColor(borderCol()));
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
+        dLp.topMargin = dp(12);
+        dLp.bottomMargin = dp(12);
+        ps.addView(div, dLp);
+
+        boolean usg = hasUsageStatsPermission();
+        ps.addView(makePermRow("📊", "Real RAM & Process Telemetry (Usage Access)", usg ? "ACTIVE • Reading Real System App Activity" : "REQUIRED • Tap to grant Usage Access", usg ? "#10B981" : "#F59E0B", v -> startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))));
+        root.addView(ps, cardMargin(14));
+
+        LinearLayout ac = new LinearLayout(this);
+        ac.setOrientation(LinearLayout.VERTICAL);
+        ac.setBackground(roundBox(cardCol(), 18, borderCol()));
+        ac.setPadding(dp(18), dp(18), dp(18), dp(18));
+        TextView ah = new TextView(this);
+        ah.setText("About LagKiller");
+        ah.setTextSize(16);
+        ah.setTypeface(Typeface.DEFAULT_BOLD);
+        ah.setTextColor(Color.parseColor(textPrimary()));
+        ac.addView(ah);
+
+        TextView ab = new TextView(this);
+        ab.setText("Version 2.0 Pro (Real Hybrid Engine)\nDeveloper: MD Hossain Howlader\nOrigin: Made in Bangladesh 🇧🇩\n\n• Real Memory Telemetry via ActivityManager & UsageStats\n• Deep Force-Stop Engine via Android Accessibility Service\n• 100% Offline, Zero Ads, Zero Data Collection");
+        ab.setTextSize(13);
+        ab.setLineSpacing(dp(4), 1f);
+        ab.setTextColor(Color.parseColor(textSecondary()));
+        ac.addView(ab, cardMargin(8));
+        root.addView(ac, cardMargin(14));
+
+        scroll.addView(root);
+        rootContainer.addView(scroll);
+    }
+
+    private LinearLayout makePermRow(String icStr, String tStr, String sStr, String sCol, View.OnClickListener clk) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setOnClickListener(clk);
+        TextView ic = new TextView(this);
+        ic.setText(icStr);
+        ic.setTextSize(18);
+        ic.setGravity(Gravity.CENTER);
+        ic.setBackground(roundBox(isDark ? "#1E293B" : "#F3F4F6", 12, null));
+        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        iLp.rightMargin = dp(12);
+        r.addView(ic, iLp);
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(tStr);
+        t.setTextSize(14);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(Color.parseColor(textPrimary()));
+        c.addView(t);
+        TextView s = new TextView(this);
+        s.setText(sStr);
+        s.setTextSize(11);
+        s.setTypeface(Typeface.DEFAULT_BOLD);
+        s.setTextColor(Color.parseColor(sCol));
+        c.addView(s);
+        r.addView(c, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView arr = new TextView(this);
+        arr.setText("›");
+        arr.setTextSize(22);
+        arr.setTextColor(Color.parseColor(textSecondary()));
+        r.addView(arr);
+        return r;
+    }
+
+    private List<ApplicationInfo> getInstalledUserApps() {
+        PackageManager pm = getPackageManager();
+        List<ApplicationInfo> res = new ArrayList<>();
+        for (ApplicationInfo a : pm.getInstalledApplications(0)) {
+            if ((a.flags & ApplicationInfo.FLAG_SYSTEM) == 0 && !a.packageName.equals(getPackageName()) && pm.getLaunchIntentForPackage(a.packageName) != null) res.add(a);
+        }
+        Collections.sort(res, Comparator.comparing(a -> pm.getApplicationLabel(a).toString().toLowerCase()));
+        return res;
     }
 
     private int performSystemClean() {
-        ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
-        PackageManager pm = getPackageManager();
-        int count = 0;
-        if (am != null && pm != null) {
-            List<ApplicationInfo> apps = pm.getInstalledApplications(0);
-            for (ApplicationInfo app : apps) {
-                if (!app.packageName.equals(getPackageName()) && !prefs.getBoolean("lock_" + app.packageName, false)) {
-                    am.killBackgroundProcesses(app.packageName);
-                    count++;
-                }
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        int k = 0;
+        if (am != null) {
+            for (ApplicationInfo a : getInstalledUserApps()) {
+                if (!prefs.getBoolean("lock_" + a.packageName, false)) { am.killBackgroundProcesses(a.packageName); k++; }
             }
         }
+        System.runFinalization();
         System.gc();
-        return count;
+        return k;
     }
 
-    private void buildHibernationScreen() {
-        rootContainer.addView(makeTopBar("Deep App Hibernation", true, 0, false));
-        LinearLayout top = new LinearLayout(this);
-        top.setOrientation(LinearLayout.VERTICAL);
-        top.setPadding(dp(16), dp(8), dp(16), dp(10));
-
-        TextView killBtn = new TextView(this);
-        killBtn.setText("❄️  HIBERNATE ALL UNLOCKED APPS");
-        killBtn.setTextSize(14);
-        killBtn.setTypeface(null, Typeface.BOLD);
-        killBtn.setTextColor(Color.WHITE);
-        killBtn.setGravity(Gravity.CENTER);
-        killBtn.setBackground(roundBox("#7C3AED", 14, null));
-        killBtn.setPadding(dp(14), dp(14), dp(14), dp(14));
-        killBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                prefs.edit().putLong("last_clean_time", System.currentTimeMillis()).apply(); int killed = performSystemClean();
-                Toast.makeText(MainActivity.this, "Hibernated " + killed + " unlocked apps!", Toast.LENGTH_SHORT).show();
-            }
-        });
-        top.addView(killBtn);
-
-        TextView hint = new TextView(this);
-        hint.setText("Toggle ON to lock apps you don't want closed:");
-        hint.setTextSize(12);
-        hint.setTextColor(Color.parseColor("#6B7280"));
-        hint.setPadding(dp(4), dp(14), 0, dp(4));
-        top.addView(hint);
-        rootContainer.addView(top);
-
-        ScrollView sv = new ScrollView(this);
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(dp(16), 0, dp(16), dp(20));
-
-        PackageManager pm = getPackageManager();
-        List<ApplicationInfo> apps = pm.getInstalledApplications(0);
-        for (final ApplicationInfo app : apps) {
-            if ((app.flags & ApplicationInfo.FLAG_SYSTEM) != 0 || app.packageName.equals(getPackageName())) continue;
-            final String pkg = app.packageName;
-            String label = pm.getApplicationLabel(app).toString();
-            final Switch[] sw = new Switch[1];
-            boolean locked = prefs.getBoolean("lock_" + pkg, false);
-            LinearLayout row = makeSettingRow("PKG:" + pkg, "#F3E8FF", label, locked ? "Protected (Locked)" : "Will hibernate on clean", true, locked, new View.OnClickListener() {
-                @Override public void onClick(View v) { if (sw[0] != null) sw[0].toggle(); }
-            }, sw);
-            row.setBackground(roundBox("#FFFFFF", 14, "#E5E7EB"));
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rlp.bottomMargin = dp(8);
-            if (sw[0] != null) {
-                sw[0].setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() { @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean chk) { prefs.edit().putBoolean("lock_" + pkg, chk).apply(); } });
-            }
-            list.addView(row, rlp);
+    private static class RingView extends View {
+        private final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG), fg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF oval = new RectF();
+        private float pct = 0f;
+        public RingView(Context c) {
+            super(c);
+            bg.setStyle(Paint.Style.STROKE); bg.setStrokeWidth(34f); bg.setColor(Color.parseColor("#3364748B"));
+            fg.setStyle(Paint.Style.STROKE); fg.setStrokeWidth(34f); fg.setStrokeCap(Paint.Cap.ROUND); fg.setColor(Color.parseColor("#2563EB"));
         }
-        sv.addView(list);
-        rootContainer.addView(sv);
-    }
-
-    private void buildTurboAppsScreen() {
-        rootContainer.addView(makeTopBar("Turbo App Launcher", true, 0, false));
-        ScrollView sv = new ScrollView(this);
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(dp(16), dp(8), dp(16), dp(24));
-
-        PackageManager pm = getPackageManager();
-        List<ApplicationInfo> apps = pm.getInstalledApplications(0);
-        for (final ApplicationInfo app : apps) {
-            if ((app.flags & ApplicationInfo.FLAG_SYSTEM) != 0 || app.packageName.equals(getPackageName())) continue;
-            final Intent launch = pm.getLaunchIntentForPackage(app.packageName);
-            if (launch == null) continue;
-            final String label = pm.getApplicationLabel(app).toString();
-            LinearLayout row = makeSettingRow("PKG:" + app.packageName, "#FEF3C7", label, "Tap to flush RAM & launch", false, false, new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    prefs.edit().putLong("last_clean_time", System.currentTimeMillis()).apply(); performSystemClean();
-                    Toast.makeText(MainActivity.this, "Boosting & Launching " + label + "...", Toast.LENGTH_SHORT).show();
-                    startActivity(launch);
-                }
-            }, null);
-            row.setBackground(roundBox("#FFFFFF", 14, "#E5E7EB"));
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rlp.bottomMargin = dp(8);
-            list.addView(row, rlp);
+        public void setProgress(float p, boolean opt) { pct = Math.max(0f, Math.min(100f, p)); fg.setColor(Color.parseColor(opt ? "#10B981" : "#2563EB")); invalidate(); }
+        @Override protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            oval.set(24f, 24f, getWidth() - 24f, getHeight() - 24f);
+            c.drawArc(oval, 0, 360, false, bg);
+            c.drawArc(oval, -90, (pct / 100f) * 360f, false, fg);
         }
-        sv.addView(list);
-        rootContainer.addView(sv);
-    }
-
-    private void buildSettingsScreen() {
-        rootContainer.addView(makeTopBar("Settings", true, 0, false));
-        ScrollView sv = new ScrollView(this);
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(16), dp(8), dp(16), dp(24));
-
-        // Developer Profile Card at Top of Settings
-        LinearLayout profileCard = new LinearLayout(this);
-        profileCard.setOrientation(LinearLayout.HORIZONTAL);
-        profileCard.setGravity(Gravity.CENTER_VERTICAL);
-        profileCard.setBackground(roundBox("#FFFFFF", 18, "#E5E7EB"));
-        profileCard.setPadding(dp(16), dp(16), dp(16), dp(16));
-        profileCard.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { renderScreen(5); }
-        });
-
-        ImageView devImg = new ImageView(this);
-        devImg.setImageResource(R.drawable.dev_photo);
-        devImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(dp(58), dp(58));
-        imgLp.rightMargin = dp(14);
-        profileCard.addView(devImg, imgLp);
-
-        LinearLayout pTexts = new LinearLayout(this);
-        pTexts.setOrientation(LinearLayout.VERTICAL);
-        TextView pName = new TextView(this);
-        pName.setText("MD Hossain Howlader");
-        pName.setTextSize(16);
-        pName.setTypeface(null, Typeface.BOLD);
-        pName.setTextColor(Color.parseColor("#111827"));
-        pTexts.addView(pName);
-
-        TextView pSub = new TextView(this);
-        pSub.setText("Made in Bangladesh • Developer Profile ›");
-        pSub.setTextSize(12);
-        pSub.setTextColor(Color.parseColor("#2563EB"));
-        pSub.setPadding(0, dp(3), 0, 0);
-        pTexts.addView(pSub);
-
-        profileCard.addView(pTexts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        body.addView(profileCard);
-
-        // Help, Privacy & About Menu right below Profile
-        LinearLayout menu = new LinearLayout(this);
-        menu.setOrientation(LinearLayout.VERTICAL);
-        menu.setBackground(roundBox("#FFFFFF", 18, "#E5E7EB"));
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        mlp.topMargin = dp(16);
-
-        menu.addView(makeSettingRow("💬", "#E0F2FE", "Help & Support", "Contact developer via email", false, false, new View.OnClickListener() {
-            @Override public void onClick(View v) { renderScreen(6); }
-        }, null));
-        menu.addView(makeDivider());
-
-        menu.addView(makeSettingRow("🔒", "#DCFCE7", "Privacy Policy", "Data safety & offline protection", false, false, new View.OnClickListener() {
-            @Override public void onClick(View v) { renderScreen(7); }
-        }, null));
-        menu.addView(makeDivider());
-
-        menu.addView(makeSettingRow("ℹ️", "#EDE9FE", "About LagKiller", "Origin, manufacturer & version info", false, false, new View.OnClickListener() {
-            @Override public void onClick(View v) { renderScreen(5); }
-        }, null));
-
-        body.addView(menu, mlp);
-        sv.addView(body);
-        rootContainer.addView(sv);
-    }
-
-    private void buildAboutScreen() {
-        rootContainer.addView(makeTopBar("About", true, 4, false));
-        ScrollView sv = new ScrollView(this);
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setGravity(Gravity.CENTER_HORIZONTAL);
-        body.setPadding(dp(20), dp(16), dp(20), dp(24));
-
-        ImageView devImg = new ImageView(this);
-        devImg.setImageResource(R.drawable.dev_photo);
-        devImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(110), dp(110));
-        ilp.bottomMargin = dp(16);
-        body.addView(devImg, ilp);
-
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(roundBox("#FFFFFF", 18, "#E5E7EB"));
-        card.setPadding(dp(18), dp(18), dp(18), dp(18));
-
-        TextView origin = new TextView(this);
-        origin.setText("🇧🇩 Made in Bangladesh");
-        origin.setTextSize(17);
-        origin.setTypeface(null, Typeface.BOLD);
-        origin.setTextColor(Color.parseColor("#059669"));
-        card.addView(origin);
-
-        TextView mfg = new TextView(this);
-        mfg.setText("Manufactured by MD Hossain Howlader");
-        mfg.setTextSize(15);
-        mfg.setTypeface(null, Typeface.BOLD);
-        mfg.setTextColor(Color.parseColor("#111827"));
-        mfg.setPadding(0, dp(8), 0, dp(12));
-        card.addView(mfg);
-
-        TextView desc = new TextView(this);
-        desc.setText("LagKiller v1.0\nUltra-lightweight system optimizer and anti-reload engine crafted specifically for smooth performance on low-RAM Android devices.");
-        desc.setTextSize(13);
-        desc.setTextColor(Color.parseColor("#4B5563"));
-        card.addView(desc);
-
-        body.addView(card, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        sv.addView(body);
-        rootContainer.addView(sv);
-    }
-
-    private void buildHelpScreen() {
-        rootContainer.addView(makeTopBar("Help & Contact", true, 4, false));
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(16), dp(12), dp(16), dp(24));
-
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(roundBox("#FFFFFF", 18, "#E5E7EB"));
-        card.setPadding(dp(18), dp(18), dp(18), dp(18));
-
-        TextView t1 = new TextView(this);
-        t1.setText("Need Assistance or Found a Bug?");
-        t1.setTextSize(16);
-        t1.setTypeface(null, Typeface.BOLD);
-        t1.setTextColor(Color.parseColor("#111827"));
-        card.addView(t1);
-
-        TextView t2 = new TextView(this);
-        t2.setText("Reach out directly to the developer for support, feedback, or device compatibility queries:\n\nEmail: hossainhowlader4504@gmail.com");
-        t2.setTextSize(13);
-        t2.setTextColor(Color.parseColor("#4B5563"));
-        t2.setPadding(0, dp(8), 0, dp(16));
-        card.addView(t2);
-
-        TextView mailBtn = new TextView(this);
-        mailBtn.setText("✉️  SEND EMAIL TO SUPPORT");
-        mailBtn.setTextSize(13);
-        mailBtn.setTypeface(null, Typeface.BOLD);
-        mailBtn.setTextColor(Color.WHITE);
-        mailBtn.setGravity(Gravity.CENTER);
-        mailBtn.setBackground(roundBox("#2563EB", 12, null));
-        mailBtn.setPadding(dp(14), dp(13), dp(14), dp(13));
-        mailBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                Intent i = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:hossainhowlader4504@gmail.com"));
-                i.putExtra(Intent.EXTRA_SUBJECT, "LagKiller App Support");
-                try { startActivity(i); } catch (Exception e) { Toast.makeText(MainActivity.this, "hossainhowlader4504@gmail.com", Toast.LENGTH_LONG).show(); }
-            }
-        });
-        card.addView(mailBtn);
-
-        body.addView(card);
-        rootContainer.addView(body);
-    }
-
-    private void buildPrivacyScreen() {
-        rootContainer.addView(makeTopBar("Privacy Policy", true, 4, false));
-        ScrollView sv = new ScrollView(this);
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(16), dp(12), dp(16), dp(24));
-
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(roundBox("#FFFFFF", 18, "#E5E7EB"));
-        card.setPadding(dp(18), dp(18), dp(18), dp(18));
-
-        TextView tv = new TextView(this);
-        tv.setText("100% Offline & Zero Data Collection\n\n• LagKiller operates completely locally on your device.\n• We do not collect, store, or transmit personal files, contacts, messages, or usage logs.\n• Background optimization only clears non-essential cached processes to free RAM.\n\nDeveloper: MD Hossain Howlader (Bangladesh)");
-        tv.setTextSize(13);
-        tv.setTextColor(Color.parseColor("#374151"));
-        card.addView(tv);
-
-        body.addView(card);
-        sv.addView(body);
-        rootContainer.addView(sv);
     }
 }
