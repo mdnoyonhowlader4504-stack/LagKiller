@@ -477,7 +477,7 @@ public class MainActivity extends Activity {
         killBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                int killed = prefs.edit().putLong("last_clean_time", System.currentTimeMillis()).apply(); performSystemClean();
+                prefs.edit().putLong("last_clean_time", System.currentTimeMillis()).apply(); int killed = performSystemClean();
                 Toast.makeText(MainActivity.this, "Hibernated " + killed + " unlocked apps!", Toast.LENGTH_SHORT).show();
             }
         });
