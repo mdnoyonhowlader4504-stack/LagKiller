@@ -25,9 +25,8 @@ jobs:
           keytool -genkey -v -keystore release.keystore -alias lagkiller -keyalg RSA -keysize 2048 -validity 10000 -storepass 123456 -keypass 123456 -dname "CN=LagKiller,O=Dev,C=BD"
           APKSIGNER=$(find $ANDROID_HOME/build-tools -name apksigner | sort -V | tail -n 1)
           $APKSIGNER sign --ks release.keystore --ks-pass pass:123456 --out LagKiller-v1.0.apk app/build/outputs/apk/release/app-release-unsigned.apk
-      - name: Publish Release
-        uses: softprops/action-gh-release@v2
+      - name: Upload Private APK
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: LagKiller v1.0.${{ github.run_number }}
-          files: LagKiller-v1.0.apk
+          name: LagKiller-Private-Test
+          path: LagKiller-v1.0.apk
