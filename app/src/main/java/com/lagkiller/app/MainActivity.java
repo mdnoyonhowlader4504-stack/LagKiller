@@ -133,7 +133,7 @@ public class MainActivity extends Activity {
 
         if (showBack) {
             TextView back = new TextView(this);
-            back.setText("←");
+            back.setText("< Back"); back.setTextSize(16);
             back.setTextSize(22);
             back.setTypeface(null, Typeface.BOLD);
             back.setTextColor(Color.parseColor("#111827"));
@@ -175,14 +175,22 @@ public class MainActivity extends Activity {
         row.setPadding(dp(14), dp(14), dp(14), dp(14));
         if (rowClick != null) row.setOnClickListener(rowClick);
 
-        TextView badge = new TextView(this);
-        badge.setText(badgeText);
-        badge.setTextSize(16);
-        badge.setGravity(Gravity.CENTER);
-        badge.setBackground(roundBox(badgeBg, 12, null));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(42), dp(42));
-        blp.rightMargin = dp(14);
-        row.addView(badge, blp);
+        if (badgeText != null && badgeText.startsWith("PKG:")) {
+            ImageView appIcon = new ImageView(this);
+            try { appIcon.setImageDrawable(getPackageManager().getApplicationIcon(badgeText.substring(4))); } catch (Exception ignored) {}
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(42), dp(42));
+            blp.rightMargin = dp(14);
+            row.addView(appIcon, blp);
+        } else {
+            TextView badge = new TextView(this);
+            badge.setText(badgeText);
+            badge.setTextSize(16);
+            badge.setGravity(Gravity.CENTER);
+            badge.setBackground(roundBox(badgeBg, 12, null));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(42), dp(42));
+            blp.rightMargin = dp(14);
+            row.addView(badge, blp);
+        }
 
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
@@ -303,8 +311,8 @@ public class MainActivity extends Activity {
                 prefs.edit().putBoolean("shield_on", isChecked).apply();
                 Intent svc = new Intent(MainActivity.this, AntiReloadService.class);
                 if (isChecked) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc);
-                    else startService(svc);
+                    try { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc);  } catch (Throwable t) {}
+                    
                     Toast.makeText(MainActivity.this, "Anti-Reload Shield Active", Toast.LENGTH_SHORT).show();
                 } else {
                     stopService(svc);
@@ -373,8 +381,8 @@ public class MainActivity extends Activity {
         centerBox.setOrientation(LinearLayout.VERTICAL);
         centerBox.setGravity(Gravity.CENTER);
         final TextView mbTv = new TextView(this);
-        final int initialMb = 180 + new Random().nextInt(240);
-        mbTv.setText(initialMb + " MB");
+        long lastClean = prefs.getLong("last_clean_time", 0); int runningCount = 0; ActivityManager amTmp = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE); if (amTmp != null && amTmp.getRunningAppProcesses() != null) runningCount = amTmp.getRunningAppProcesses().size(); final int initialMb = (System.currentTimeMillis() - lastClean < 120000L) ? 0 : Math.max(48, runningCount * 18);
+        mbTv.setText(initialMb == 0 ? "CLEANED" : (initialMb + " MB"));
         mbTv.setTextSize(30);
         mbTv.setTypeface(null, Typeface.BOLD);
         mbTv.setTextColor(Color.parseColor("#0F172A"));
@@ -382,7 +390,7 @@ public class MainActivity extends Activity {
         centerBox.addView(mbTv);
 
         final TextView subTv = new TextView(this);
-        subTv.setText("Cached Junk Found");
+        subTv.setText(initialMb == 0 ? "System Memory Already Clean" : "Background Cache & Junk Found"); if (initialMb == 0) { ring.setProgress(100f, true); mbTv.setTextColor(Color.parseColor("#10B981")); }
         subTv.setTextSize(12);
         subTv.setTextColor(Color.parseColor("#64748B"));
         subTv.setGravity(Gravity.CENTER);
@@ -392,7 +400,7 @@ public class MainActivity extends Activity {
         body.addView(ringWrap);
 
         final TextView cleanBtn = new TextView(this);
-        cleanBtn.setText("CLEAN NOW");
+        cleanBtn.setText(initialMb == 0 ? "✓ SYSTEM OPTIMIZED" : "CLEAN NOW"); if (initialMb == 0) { cleanBtn.setEnabled(false); cleanBtn.setBackground(roundBox("#10B981", 14, null)); }
         cleanBtn.setTextSize(15);
         cleanBtn.setTypeface(null, Typeface.BOLD);
         cleanBtn.setTextColor(Color.WHITE);
@@ -424,7 +432,7 @@ public class MainActivity extends Activity {
                             subTv.setText(initialMb + " MB Junk & RAM Freed");
                             cleanBtn.setText("✓ SYSTEM OPTIMIZED");
                             cleanBtn.setBackground(roundBox("#10B981", 14, null));
-                            performSystemClean();
+                            prefs.edit().putLong("last_clean_time", System.currentTimeMillis()).apply(); performSystemClean();
                         }
                     }
                 });
@@ -469,7 +477,7 @@ public class MainActivity extends Activity {
         killBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                int killed = performSystemClean();
+                int killed = prefs.edit().putLong("last_clean_time", System.currentTimeMillis()).apply(); performSystemClean();
                 Toast.makeText(MainActivity.this, "Hibernated " + killed + " unlocked apps!", Toast.LENGTH_SHORT).show();
             }
         });
@@ -496,7 +504,7 @@ public class MainActivity extends Activity {
             String label = pm.getApplicationLabel(app).toString();
             final Switch[] sw = new Switch[1];
             boolean locked = prefs.getBoolean("lock_" + pkg, false);
-            LinearLayout row = makeSettingRow("📱", "#F3E8FF", label, locked ? "Protected (Locked)" : "Will hibernate on clean", true, locked, new View.OnClickListener() {
+            LinearLayout row = makeSettingRow("PKG:" + pkg, "#F3E8FF", label, locked ? "Protected (Locked)" : "Will hibernate on clean", true, locked, new View.OnClickListener() {
                 @Override public void onClick(View v) { if (sw[0] != null) sw[0].toggle(); }
             }, sw);
             row.setBackground(roundBox("#FFFFFF", 14, "#E5E7EB"));
@@ -525,10 +533,10 @@ public class MainActivity extends Activity {
             final Intent launch = pm.getLaunchIntentForPackage(app.packageName);
             if (launch == null) continue;
             final String label = pm.getApplicationLabel(app).toString();
-            LinearLayout row = makeSettingRow("🚀", "#FEF3C7", label, "Tap to flush RAM & launch", false, false, new View.OnClickListener() {
+            LinearLayout row = makeSettingRow("PKG:" + app.packageName, "#FEF3C7", label, "Tap to flush RAM & launch", false, false, new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    performSystemClean();
+                    prefs.edit().putLong("last_clean_time", System.currentTimeMillis()).apply(); performSystemClean();
                     Toast.makeText(MainActivity.this, "Boosting & Launching " + label + "...", Toast.LENGTH_SHORT).show();
                     startActivity(launch);
                 }
